@@ -13,6 +13,7 @@ import { DateField } from "./DateField";
 import { TimeField } from "./TimeField";
 import { beginMediaActivity } from "./media-activity";
 import { Fold, useAccordion } from "./Accordion";
+import { PhotoGallery } from "./PhotoGallery";
 import {
   changeFormattedInput,
   formatForLabel,
@@ -237,12 +238,15 @@ export function Section({
 export function Photos({
   value,
   onChange,
+  title = "Fotos",
 }: {
   value: Media[];
   onChange: (v: Media[]) => void;
+  title?: string;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [selected, setSelected] = useState<number | null>(null);
   const latest = useRef({ value, onChange });
   latest.current = { value, onChange };
   async function handleFiles(e: ChangeEvent<HTMLInputElement>) {
@@ -270,9 +274,9 @@ export function Photos({
       <div className="br-thumbs">
         {value.map((p, i) => (
           <div key={(p.id || p.uri) + ":" + i}>
-            <a href={mediaUrl(p.uri)} target="_blank" rel="noreferrer">
+            <button type="button" className="br-photo-thumb" aria-label={`Abrir foto ${i + 1}`} onClick={() => setSelected(i)}>
               <img src={mediaUrl(p.uri)} alt={p.name} />
-            </a>
+            </button>
             <button
               type="button"
               onClick={() => onChange(value.filter((_, idx) => idx !== i))}
@@ -282,6 +286,7 @@ export function Photos({
           </div>
         ))}
       </div>
+      {selected !== null && selected < value.length && <PhotoGallery photos={value} start={selected} title={title} onClose={() => setSelected(null)} />}
       <div className="br-photo-actions">
         <label className="br-photo-action br-photo-camera">
           Câmera

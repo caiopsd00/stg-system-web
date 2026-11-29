@@ -13,8 +13,10 @@ import {
   signatureDateTime,
   periodSummary,
 } from "../contracts/domain";
-import { documentFields } from "../contracts/inspection-template";
+import { documentFields, documentImageSlots } from "../contracts/inspection-template";
 import { mediaUrl } from "./api";
+import { useState } from "react";
+import { PhotoGallery } from "./PhotoGallery";
 
 function Value({ label, value }: { label: string; value: unknown }) {
   return (
@@ -24,19 +26,22 @@ function Value({ label, value }: { label: string; value: unknown }) {
     </p>
   );
 }
-function Images({ items = [] }: { items?: Media[] }) {
+function Images({ items = [], title = "Fotos" }: { items?: Media[]; title?: string }) {
+  const [selected, setSelected] = useState<number | null>(null);
   return (
     <div className="br-summary-images">
       {items.map((m, i) => (
-        <a
+        <button
           key={`${m.id || m.uri}:${i}`}
-          href={mediaUrl(m.uri)}
-          target="_blank"
-          rel="noreferrer"
+          className="br-photo-thumb"
+          type="button"
+          aria-label={`Abrir foto ${i + 1}`}
+          onClick={() => setSelected(i)}
         >
           <img src={mediaUrl(m.uri)} alt={m.name || `Imagem ${i + 1}`} />
-        </a>
+        </button>
       ))}
+      {selected !== null && selected < items.length && <PhotoGallery photos={items} start={selected} title={title} onClose={() => setSelected(null)} />}
     </div>
   );
 }
@@ -164,7 +169,7 @@ export function EntrySummary({
         {Object.entries(p.documentImages || {})
           .filter(([k]) => ["013", "014"].includes(k))
           .map(([k, v]) => (
-            <Images key={k} items={v as Media[]} />
+            <Images key={k} items={v as Media[]} title={documentImageSlots.find((slot) => slot.key === k)?.label} />
           ))}
         <h3>Cronograma de inspeção</h3>
         {!(p.days || []).some(hasDayData) && (

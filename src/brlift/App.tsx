@@ -530,7 +530,7 @@ export default function App() {
               aria-pressed={!accountPage && kind === "reports"}
               onClick={() => navigate("reports")}
             >
-              Relatório Técnico
+              Relatório técnico
             </button>
             <button
               aria-pressed={!accountPage && kind === "inspections"}
@@ -746,9 +746,7 @@ export default function App() {
                   </p>
                   <h1>
                     {kind === "reports"
-                      ? canAdminister(user.role)
-                        ? "Atendimentos técnicos"
-                        : "Meus atendimentos"
+                      ? "Relatório técnico"
                       : canAdminister(user.role)
                         ? "Inspeções"
                         : "Minhas inspeções"}

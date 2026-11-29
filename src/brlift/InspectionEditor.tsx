@@ -497,6 +497,7 @@ export function InspectionEditor({
             <div key={slot.key}>
               <h4>{slot.label}</h4>
               <Photos
+                title={slot.label}
                 value={p.documentImages[slot.key] || []}
                 onChange={(v) =>
                   update({

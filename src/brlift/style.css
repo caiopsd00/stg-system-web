@@ -792,7 +792,7 @@ td strong {
   object-fit: contain;
   background: #111;
 }
-.br-thumbs button {
+.br-thumbs button:not(.br-photo-thumb) {
   font-size: 11px;
   padding: 6px;
 }
