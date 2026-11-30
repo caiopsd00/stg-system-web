@@ -14,7 +14,7 @@ function setup(submit) {
   let scope = "production:person";
   let sequence = 0;
   const options = { storage: () => storage, scope: () => scope, id: () => String(++sequence), submit };
-  return { queue: createRecordOutbox(options), reload: () => createRecordOutbox(options), scope: (next) => { scope = next; } };
+  return { queue: createRecordOutbox(options), reload: (overwrite) => createRecordOutbox({ ...options, overwrite }), scope: (next) => { scope = next; } };
 }
 const record = (fields = {}) => ({ id: "r1", kind: "reports", number: "55", version: 0, status: "draft", payload: { notes: "antigas" }, ...fields });
 const versionConflict = () => Object.assign(Error("Conflito: existe uma edição mais recente no servidor. Seus dados locais foram preservados."), { status: 409 });
@@ -141,4 +141,20 @@ test("um erro numa ficha não impede o envio das demais", async () => {
   await queue.flush();
   assert.deepEqual(queue.pending(), []);
   assert.deepEqual(queue.conflicts().map(({ entry }) => entry.id), ["r1"]);
+});
+
+test("retoma uma edição bloqueada no modo de sobrescrita sem pedir revisão", async () => {
+  let available = false;
+  const attempts = [];
+  const { queue, reload } = setup(async (entry, id) => {
+    attempts.push({ entry, id });
+    if (!available) throw versionConflict();
+    return { ...entry, version: 7 };
+  });
+  await queue.save(record({ version: 2 }));
+  available = true;
+  const updated = reload(true);
+  await updated.flush();
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.deepEqual(updated.pending(), []);
 });

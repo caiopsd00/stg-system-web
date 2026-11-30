@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Catalog, CatalogKind, Entry, Kind } from "../contracts/domain";
 import {
   newReport,
+  reportTeam,
   catalogKinds,
   canAdminister,
   isTechnician,
@@ -13,13 +14,13 @@ import {
 import {
   createTemplateSections,
   documentFields,
+  normalizeInspectionResult,
 } from "../contracts/inspection-template";
-import { catalogs, discardConflict, preparePdf, kickSavedVersions, onSaveConflict, onVersionSaved, pendingVersions, request, savedConflicts, saveVersion, stageVersion } from "./api";
-import type { SaveConflict } from "./record-outbox";
+import { catalogs, preparePdf, kickSavedVersions, onVersionSaved, pendingVersions, request, saveVersion, stageVersion } from "./api";
 import { ConfirmationDialog, confirmAction } from "./ConfirmationDialog";
 import { PdfActionsDialog } from "./PdfActionsDialog";
 import { IdentificationFields } from "./IdentificationFields";
-import { EntrySummary } from "./EntrySummary";
+import { matchesRecordSearch, recordSearchText, recordUpdatedDay } from "../contracts/record-search";
 import { Field } from "./Fields";
 import { RecordFilters, emptyFilters } from "./RecordFilters";
 import { ReportEditor } from "./ReportEditor";
@@ -58,19 +59,16 @@ export default function App() {
   );
   const [kind, setKind] = useState<Kind>("reports"),
     [entries, setEntries] = useState<Entry[]>([]),
-    [entry, setEntry] = useState<Entry | null>(null),
-    [detail, setDetail] = useState<Entry | null>(null);
+    [entry, setEntry] = useState<Entry | null>(null);
   const [catalog, setCatalog] = useState(emptyCatalog);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [conflicts, setConflicts] = useState<SaveConflict[]>([]);
-  const [resolution, setResolution] = useState<{ conflict: SaveConflict; source: "server" | "local" } | null>(null);
   const [filters, setFilters] = useState(emptyFilters),
     [dirty, setDirty] = useState(false);
   const [finalizeAttempted, setFinalizeAttempted] = useState(false);
   const formIssues =
     entry && finalizeAttempted ? finalizationIssues(entry) : [];
-  const entryConflict = entry && conflicts.find(({ entry: copy }) => copy.kind === entry.kind && copy.id === entry.id);
   const listRequestVersion = useRef(0);
+  const listCache = useRef<Partial<Record<Kind, Entry[]>>>({});
   const catalogRequestVersion = useRef(0);
   useEffect(() => {
     request("/auth/me")
@@ -79,16 +77,11 @@ export default function App() {
       .finally(() => setBoot(false));
   }, []);
   useEffect(() => onVersionSaved((saved) => {
-    setConflicts(savedConflicts());
     setEntry((current) => current?.id === saved.id && current.version < saved.version
       ? { ...current, version: saved.version }
       : current);
     setEntries((items) => items.map((item) => item.id === saved.id ? saved : item));
   }), []);
-  useEffect(() => onSaveConflict(() => {
-    setConflicts(savedConflicts());
-    void reload().catch(() => undefined);
-  }), [user, kind, filters]);
   useEffect(() => {
     window.addEventListener("online", kickSavedVersions);
     return () => window.removeEventListener("online", kickSavedVersions);
@@ -106,34 +99,39 @@ export default function App() {
       );
   }
   async function reload() {
-    setConflicts(savedConflicts());
     const version = ++listRequestVersion.current;
-    const params = new URLSearchParams(
-      Object.entries(filters).filter(
-        ([key, value]) =>
-          value && (canAdminister(user?.role) || key !== "technicianId"),
-      ),
-    );
-    const r = await request("/" + kind + "?" + params);
-    if (version === listRequestVersion.current) {
-      const items = r.items as Entry[];
-      const pending = pendingVersions().filter((item) => item.kind === kind);
-      const local = new Map(pending.map((item) => [item.id, item]));
-      const visible = items.map((item) => local.get(item.id) || item);
-      setEntries(params.size ? visible : [...pending.filter((item) => !items.some((server) => item.id === server.id)), ...visible]);
+    let items = listCache.current[kind];
+    try {
+      items = (await request<{ items: Entry[] }>("/" + kind)).items;
+      if (version !== listRequestVersion.current) return;
+      listCache.current[kind] = items;
+    } catch (cause) {
+      if ((!items && !pendingVersions().length) || (!(cause instanceof TypeError) && typeof navigator !== "undefined" && navigator.onLine)) throw cause;
     }
+    if (version !== listRequestVersion.current) return;
+    const local = pendingVersions().filter((item) => item.kind === kind);
+    const byId = new Map((items || []).map((item) => [item.id, item]));
+    for (const item of local) byId.set(item.id, item);
+    setEntries([...byId.values()].filter((item) => {
+      const day = recordUpdatedDay(item.updatedAt);
+      return (!filters.from || day >= filters.from) && (!filters.to || day <= filters.to) &&
+        (!filters.clientId || item.clientId === filters.clientId) &&
+        (!filters.technicianId || !canAdminister(user?.role) || (item.kind === "reports"
+          ? reportTeam(item).some((person) => person.technicianId === filters.technicianId)
+          : item.technicianId === filters.technicianId)) &&
+        (!filters.status || item.status === filters.status) &&
+        matchesRecordSearch(recordSearchText([item.number, item.clientName, item.technicianName, item.payload]), filters.q);
+    }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
   }
   function clearSessionData() {
     listRequestVersion.current++;
+    listCache.current = {};
     catalogRequestVersion.current++;
     setEntries([]);
     setCatalog(emptyCatalog());
     setFilters(emptyFilters());
     setEntry(null);
-    setDetail(null);
     setPdfFile(null);
-    setConflicts([]);
-    setResolution(null);
     setDirty(false);
     setFinalizeAttempted(false);
     setAccountPage(null);
@@ -162,7 +160,6 @@ export default function App() {
   }
   function create() {
     if (busy) return;
-    setResolution(null);
     const id = createId();
     const ownTechnician = isTechnician(user?.role)
       ? catalog.technicians.find((item) => item.data.userId === user.id)
@@ -222,10 +219,12 @@ export default function App() {
       }));
     } else {
       next.payload.days ??= [];
-      next.payload.clientSignature ??= next.payload.signature;
+      const result = normalizeInspectionResult(next.payload.documentFields?.["011"] || "");
+      if (result) next.payload.documentFields["011"] = result;
+      if (next.payload.clientSignature === undefined)
+        next.payload.clientSignature = next.payload.signature;
     }
     setEntry(next);
-    setResolution(null);
     setDirty(false);
     setFinalizeAttempted(false);
     setError("");
@@ -234,44 +233,6 @@ export default function App() {
         ? "Os serviços antigos de cada motivo foram reunidos, preservando descrições, observações e fotos."
         : "",
     );
-  }
-  async function reviewConflict(conflict: SaveConflict, source: "server" | "local") {
-    if (busy || pendingMedia) return;
-    if (dirty && !(await confirmAction(
-      "Trocar a versão em revisão?", "As alterações ainda não salvas desta revisão serão descartadas.", "Trocar versão", true,
-    ))) return;
-    setBusy(true);
-    try {
-      const { item } = await request<{ item: Entry }>("/" + conflict.entry.kind + "/" + conflict.entry.id);
-      if (!savedConflicts().some((current) => current.token === conflict.token))
-        throw Error("A cópia mudou. Abra as opções de revisão novamente.");
-      editRecord(source === "server" ? item : { ...conflict.entry, status: item.status, version: item.version });
-      setDetail(null);
-      setResolution({ conflict, source });
-      setNotice(source === "local"
-        ? "Você está revisando a cópia local. Ela só substitui a versão do servidor se você salvar e confirmar."
-        : "Você está revisando a versão do servidor. A outra cópia continua guardada neste navegador.");
-    } catch (error) {
-      setError((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function keepServerVersion(conflict: SaveConflict) {
-    if (busy || pendingMedia || !(await confirmAction(
-      "Manter versão do servidor?", "A cópia em conflito guardada neste navegador será descartada.", "Manter versão do servidor", true,
-    ))) return;
-    setBusy(true);
-    try {
-      const { item } = await request<{ item: Entry }>("/" + conflict.entry.kind + "/" + conflict.entry.id);
-      discardConflict(conflict);
-      editRecord(item);
-      setNotice("Versão do servidor mantida.");
-    } catch (error) {
-      setError((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
   }
   async function leave() {
     if (busy) {
@@ -282,11 +243,7 @@ export default function App() {
       setError("Aguarde o envio das fotos e assinaturas antes de sair.");
       return false;
     }
-    if (entry && (resolution || entryConflict)) {
-      if (dirty && !(await confirmAction(
-        "Sair da revisão?", "As alterações desta revisão não serão salvas. A cópia em conflito continua guardada.", "Sair da revisão", true,
-      ))) return false;
-    } else if (entry && (dirty || entry.version === 0)) {
+    if (entry && (dirty || entry.version === 0)) {
       try {
         const next = { ...entry, updatedAt: new Date().toISOString() };
         const delivery = stageVersion(next);
@@ -298,7 +255,6 @@ export default function App() {
       }
     }
     setEntry(null);
-    setResolution(null);
     setDirty(false);
     setFinalizeAttempted(false);
     setError("");
@@ -313,13 +269,13 @@ export default function App() {
     )
       return;
     if (entry && !(await leave())) return;
-    setDetail(null);
     setError("");
     setNotice("");
     if (target === "users" || target === "profile") {
       setAccountPage(target);
     } else {
       setAccountPage(null);
+      if (target !== kind) setFilters(emptyFilters());
       setKind(target);
     }
   }
@@ -354,14 +310,8 @@ export default function App() {
   }
   async function act(action: "save" | "finish" | "pdf") {
     if (!entry || busy || pendingMedia) return;
-    if (resolution || entryConflict) {
-      if (action !== "save" || !resolution) return;
-      const detail = resolution.source === "local"
-        ? "O conteúdo revisado da cópia local substituirá a versão do servidor que você abriu."
-        : "As alterações da revisão serão salvas e substituirão a cópia em conflito deste navegador.";
-      if (!(await confirmAction("Salvar a versão revisada?", detail, "Salvar versão revisada", true))) return;
-    }
-    if (action !== "save" && !validateCurrent(entry)) return;
+    if (action === "finish" && !validateCurrent(entry)) return;
+    if (action === "pdf" && !dirty && entry.version > 0) { await pdf(entry); return; }
     setBusy(true);
     setError("");
     setNotice("");
@@ -377,14 +327,7 @@ export default function App() {
           },
           finalizedAt: next.payload.finalizedAt || next.updatedAt,
         };
-      const { item: saved, reason, conflict } = await saveVersion(next, action === "finish" ? "finalize" : undefined, resolution?.conflict.token);
-      setResolution(null);
-      setConflicts(savedConflicts());
-      if (conflict) {
-        setDirty(false);
-        setNotice(reason || "A cópia continua salva neste navegador.");
-        return;
-      }
+      const { item: saved, reason } = await saveVersion(next, action === "finish" ? "finalize" : undefined);
       const visible = !saved || recordVisibleToUser(saved, user, catalog.technicians);
       const current = saved || next;
       setEntry(visible ? current : null);
@@ -409,13 +352,6 @@ export default function App() {
   }
   async function pdf(e: Entry) {
     const pending = pendingVersions().find((local) => local.kind === e.kind && local.id === e.id);
-    const current = pending || e;
-    if (finalizationIssues(current).length) {
-      setDetail(null);
-      editRecord(current);
-      validateCurrent(current);
-      return;
-    }
     setBusy(true);
     try {
       if (pending) {
@@ -433,14 +369,6 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }
-  function conflictActions(conflict: SaveConflict) {
-    return (
-      <div className="br-actions br-conflict-actions">
-        <button type="button" disabled={busy || pendingMedia > 0} onClick={() => void reviewConflict(conflict, "server")}>Abrir versão do servidor</button>
-        <button type="button" disabled={busy || pendingMedia > 0} onClick={() => void reviewConflict(conflict, "local")}>Revisar cópia local</button>
-      </div>
-    );
   }
   if (boot)
     return (
@@ -546,14 +474,14 @@ export default function App() {
                 Cadastros
               </button>
             )}
-            {!canAdminister(user.role) && (
+            {
               <button
                 aria-pressed={accountPage === "profile"}
                 onClick={() => navigate("profile")}
               >
-                Editar perfil
+                Meu perfil
               </button>
-            )}
+            }
           </nav>
           <div className="br-header-actions">
             <button
@@ -614,6 +542,7 @@ export default function App() {
             />
           ) : accountPage === "profile" ? (
             <ProfileEditor
+              onBack={() => void navigate(kind)}
               onUpdated={(updated) => {
                 setUser((current: any) => ({ ...current, ...updated }));
                 void reloadCatalog().catch((cause) =>
@@ -633,9 +562,7 @@ export default function App() {
                     {entry.number}
                   </h1>
                   <p>
-                    {resolution
-                      ? "Versão em revisão"
-                      : dirty
+                    {dirty
                       ? "Alterações não salvas"
                       : entry.version
                         ? "Versão " + entry.version + " salva"
@@ -643,17 +570,6 @@ export default function App() {
                   </p>
                 </div>
               </div>
-              {entryConflict && (
-                <section className="br-section">
-                  <p>Há duas versões. Escolha qual você quer revisar.</p>
-                  {conflictActions(entryConflict)}
-                  {resolution?.source === "server" && (
-                    <div className="br-actions">
-                      <button type="button" disabled={busy || pendingMedia > 0} onClick={() => void keepServerVersion(entryConflict)}>Manter versão do servidor</button>
-                    </div>
-                  )}
-                </section>
-              )}
               <FormErrors issues={formIssues}>
                 <fieldset
                   className="br-form-content"
@@ -723,13 +639,13 @@ export default function App() {
                 </fieldset>
                 <footer className="br-save">
                   {pendingMedia > 0 && <p role="status">Aguarde o envio das fotos e assinaturas…</p>}
-                  <button type="button" disabled={busy || pendingMedia > 0 || (!!entryConflict && !resolution)} onClick={() => void act("save")}>
+                  <button type="button" disabled={busy || pendingMedia > 0} onClick={() => void act("save")}>
                     Salvar versão
                   </button>
-                  <button type="button" className="primary" disabled={busy || pendingMedia > 0 || !!entryConflict || !!resolution} onClick={() => void act("finish")}>
+                  <button type="button" className="primary" disabled={busy || pendingMedia > 0} onClick={() => void act("finish")}>
                     Finalizar {entry.kind === "reports" ? "atendimento" : "inspeção"}
                   </button>
-                  <button type="button" disabled={busy || pendingMedia > 0 || !!entryConflict || !!resolution} onClick={() => void act("pdf")}>
+                  <button type="button" disabled={busy || pendingMedia > 0} onClick={() => void act("pdf")}>
                     Gerar PDF
                   </button>
                 </footer>
@@ -756,12 +672,6 @@ export default function App() {
                   + {kind === "reports" ? "Novo atendimento" : "Nova inspeção"}
                 </button>
               </div>
-              {conflicts.filter(({ entry: copy }) => copy.kind === kind).map((conflict) => (
-                <section key={conflict.token} className="br-section">
-                  <p><strong>O.S. {conflict.entry.number || "sem número"}:</strong> a cópia local é diferente da versão do servidor.</p>
-                  {conflictActions(conflict)}
-                </section>
-              ))}
               <div className="br-metrics">
                 <div>
                   <strong>{entries.length}</strong> registros encontrados
@@ -801,11 +711,7 @@ export default function App() {
                         <tr key={e.id}>
                           <td>
                             <strong>{e.number}</strong>
-                            {e.payload.formRevision !== 2 && (
-                              <small>
-                                {e.date.split("-").reverse().join("/")}
-                              </small>
-                            )}
+                            {e.updatedAt && <small>{new Date(e.updatedAt).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</small>}
                           </td>
                           <td>{e.clientName || "Não informado"}</td>
                           <td>{e.technicianName || "Não informado"}</td>
@@ -822,14 +728,7 @@ export default function App() {
                           </td>
                           <td>
                             <div className="br-actions">
-                              <button onClick={() => setDetail(e)}>
-                                Resumo
-                              </button>
-                              <button onClick={() => {
-                                const conflict = conflicts.find(({ entry: copy }) => copy.kind === e.kind && copy.id === e.id);
-                                if (conflict) void reviewConflict(conflict, "server");
-                                else editRecord(e);
-                              }}>
+                              <button onClick={() => editRecord(e)}>
                                 Editar
                               </button>
                               <button disabled={busy} onClick={() => pdf(e)}>
@@ -850,46 +749,6 @@ export default function App() {
                 )}
               </div>
             </>
-          )}
-          {detail && (
-            <div
-              className="br-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Resumo do registro"
-            >
-              <div className="br-dialog">
-                <h2>{detail.number}</h2>
-                <p>
-                  {detail.clientName} · {detail.technicianName}
-                </p>
-                <p>
-                  {detail.payload.formRevision !== 2 &&
-                    detail.date.split("-").reverse().join("/") + " · "}
-                  {detail.status === "finalized"
-                    ? "Finalizado"
-                    : "Em preenchimento"}
-                </p>
-                <EntrySummary
-                  entry={detail}
-                  technicians={catalog.technicians}
-                />
-                <div className="br-actions">
-                  <button
-                    onClick={() => {
-                      editRecord(detail);
-                      setDetail(null);
-                    }}
-                  >
-                    Editar
-                  </button>
-                  <button disabled={busy} onClick={() => pdf(detail)}>
-                    Gerar PDF
-                  </button>
-                  <button onClick={() => setDetail(null)}>Fechar</button>
-                </div>
-              </div>
-            </div>
           )}
         </main>
       </div>

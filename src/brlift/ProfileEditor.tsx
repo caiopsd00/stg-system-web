@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { request } from "./api";
-import { userRoleLabels, type UserRole } from "../contracts/domain";
+import { isTechnician, type UserRole } from "../contracts/domain";
 import { changeFormattedInput, formatInput } from "./input-format";
 
 type Profile = {
@@ -13,8 +13,10 @@ type Profile = {
 
 export function ProfileEditor({
   onUpdated,
+  onBack,
 }: {
   onUpdated: (user: Profile) => void;
+  onBack: () => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [name, setName] = useState("");
@@ -82,8 +84,8 @@ export function ProfileEditor({
       <div className="br-user-toolbar">
         <div>
           <p className="muted">MINHA CONTA</p>
-          <h1>Editar perfil</h1>
-          <p>Atualize seus dados de acesso e seu cadastro técnico.</p>
+          <h1>Editar meu perfil</h1>
+          <p>Nome, e-mail, CPF e senha. A função de acesso não pode ser alterada aqui. Esta ação exige internet.</p>
         </div>
       </div>
       {error && (
@@ -103,7 +105,7 @@ export function ProfileEditor({
           <fieldset disabled={busy}>
             <div className="br-grid">
               <label>
-                Nome completo
+                Nome
                 <input
                   autoComplete="name"
                   maxLength={300}
@@ -118,25 +120,27 @@ export function ProfileEditor({
                   }
                 />
               </label>
+              {isTechnician(profile.role) && (
+                <label>
+                  CPF
+                  <input
+                    autoComplete="off"
+                    inputMode="numeric"
+                    maxLength={14}
+                    required
+                    value={cpf}
+                    onChange={(event) =>
+                      changeFormattedInput(
+                        event.currentTarget,
+                        (raw) => formatInput(raw, "cpf"),
+                        setCpf,
+                      )
+                    }
+                  />
+                </label>
+              )}
               <label>
-                CPF
-                <input
-                  autoComplete="off"
-                  inputMode="numeric"
-                  maxLength={14}
-                  required
-                  value={cpf}
-                  onChange={(event) =>
-                    changeFormattedInput(
-                      event.currentTarget,
-                      (raw) => formatInput(raw, "cpf"),
-                      setCpf,
-                    )
-                  }
-                />
-              </label>
-              <label>
-                E-mail de acesso
+                E-mail
                 <input
                   autoComplete="email"
                   maxLength={254}
@@ -146,15 +150,8 @@ export function ProfileEditor({
                   onChange={(event) => setEmail(event.target.value)}
                 />
               </label>
-              <div className="br-profile-role">
-                <span>Perfil de acesso</span>
-                <strong>{userRoleLabels[profile.role]}</strong>
-                <small>
-                  Somente um administrador pode alterar este perfil.
-                </small>
-              </div>
               <label>
-                Senha atual
+                Senha atual (obrigatória)
                 <input
                   autoComplete="current-password"
                   maxLength={1024}
@@ -163,7 +160,6 @@ export function ProfileEditor({
                   value={currentPassword}
                   onChange={(event) => setCurrentPassword(event.target.value)}
                 />
-                <small>Confirme sua senha para salvar as alterações.</small>
               </label>
               <label>
                 Nova senha (opcional)
@@ -175,17 +171,17 @@ export function ProfileEditor({
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
                 />
-                <small>Deixe em branco para manter a senha atual.</small>
               </label>
             </div>
             <div className="br-user-form-actions">
               <button className="primary" type="submit">
-                {busy ? "Salvando…" : "Salvar alterações"}
+                {busy ? "Salvando…" : "Salvar perfil"}
               </button>
             </div>
           </fieldset>
         </form>
       )}
+      <div className="br-user-form-actions"><button type="button" disabled={busy} onClick={onBack}>Voltar</button></div>
     </section>
   );
 }

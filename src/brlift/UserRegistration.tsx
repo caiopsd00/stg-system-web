@@ -34,6 +34,7 @@ export function UserRegistration({
   }) => void;
   onCreated: () => Promise<void>;
 }) {
+  const [query, setQuery] = useState("");
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [editing, setEditing] = useState<ManagedUser | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -131,11 +132,13 @@ export function UserRegistration({
 
   async function changeActive(user: ManagedUser) {
     const active = !user.active;
-    if (
-      !active &&
-      !(await confirmAction(`Desativar ${user.name}?`, "O cadastro e o histórico serão preservados, mas o acesso será bloqueado.", "Desativar", true))
-    )
-      return;
+    const label = active ? "Reativar" : "Desativar";
+    if (!(await confirmAction(
+      `${label} ${user.name}?`,
+      active ? "O acesso do usuário será liberado novamente." : "O acesso será bloqueado. O cadastro e o histórico serão preservados.",
+      label,
+      !active,
+    ))) return;
     setBusy(true);
     setPageError("");
     setNotice("");
@@ -155,13 +158,16 @@ export function UserRegistration({
     }
   }
 
+  const normalize = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  const term = normalize(query);
+  const filtered = users.filter((user) => normalize(`${user.name} ${user.email || ""} ${userRoleLabels[user.role]}`).includes(term));
   return (
     <section className="br-user-page">
       <div className="br-user-toolbar">
         <div>
           <p className="muted">ADMINISTRAÇÃO</p>
-          <h1>Cadastros</h1>
-          <p>Usuários do sistema e seus cadastros técnicos vinculados.</p>
+          <h1>Usuários cadastrados</h1>
+          <p>Gerencie o acesso ao sistema e os cadastros técnicos vinculados. Esta área precisa de conexão.</p>
         </div>
         <button className="primary" type="button" onClick={openCreate}>
           + Adicionar usuário
@@ -180,22 +186,15 @@ export function UserRegistration({
       )}
 
       <section className="br-section br-user-list-section">
-        <div className="br-user-list-heading">
-          <div>
-            <h2>Usuários cadastrados</h2>
-            <p>
-              Gerencie o acesso, os dados e o cadastro técnico de cada pessoa.
-            </p>
-          </div>
-          <span>
-            {users.length} {users.length === 1 ? "usuário" : "usuários"}
-          </span>
-        </div>
-        {users.length === 0 ? (
-          <p className="muted">Nenhum usuário cadastrado.</p>
+        <label>
+          Buscar nome, e-mail ou perfil
+          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
+        </label>
+        {filtered.length === 0 ? (
+          <p className="muted">{term ? "Nenhum usuário encontrado." : "Nenhum usuário cadastrado."}</p>
         ) : (
           <div className="br-user-list">
-            {users.map((item) => (
+            {filtered.map((item) => (
               <article
                 className={`br-user-card${item.active ? "" : " is-inactive"}`}
                 key={item.id}
@@ -212,7 +211,7 @@ export function UserRegistration({
                       )}
                     </strong>
                     <span>
-                      {item.email || "Sem acesso ao sistema — cadastro básico"}
+                      {item.email || "Sem acesso ao sistema"}
                     </span>
                   </div>
                 </div>
@@ -223,11 +222,7 @@ export function UserRegistration({
                     {item.active ? "Ativo" : "Desativado"}
                   </span>
                   <span>{userRoleLabels[item.role]}</span>
-                  <span>
-                    {item.technician
-                      ? `Cadastro técnico · CPF ${formatInput(item.technician.cpf, "cpf")}`
-                      : "Sem cadastro técnico"}
-                  </span>
+                  {item.technician && <span>Cadastro técnico vinculado</span>}
                 </div>
                 <div className="br-user-card-actions">
                   <button
@@ -237,7 +232,7 @@ export function UserRegistration({
                   >
                     Editar
                   </button>
-                  {item.active ? (
+                  {item.id === currentUserId ? null : item.active ? (
                     <button
                       type="button"
                       className="br-user-deactivate"
@@ -290,8 +285,8 @@ export function UserRegistration({
                 </h2>
                 <p>
                   {editing
-                    ? "Deixe a senha vazia para mantê-la. Somente perfis técnicos exigem CPF."
-                    : "Administrador não aparece na lista de técnicos. Use Técnico + ADM para combinar as funções."}
+                    ? "A senha em branco não será alterada."
+                    : "Use Técnico + ADM para dar acesso administrativo e manter o cadastro técnico."}
                 </p>
               </div>
               <button
@@ -322,6 +317,20 @@ export function UserRegistration({
                       )
                     }
                   />
+                </label>
+                <label>
+                  Perfil de acesso
+                  <select
+                    aria-label="Perfil de acesso"
+                    value={role}
+                    onChange={(event) =>
+                      setRole(event.target.value as UserRole)
+                    }
+                  >
+                    <option value="technician">Técnico</option>
+                    <option value="admin">Administrador</option>
+                    <option value="technician_admin">Técnico + ADM</option>
+                  </select>
                 </label>
                 {isTechnician(role) && (
                   <label>
@@ -379,20 +388,7 @@ export function UserRegistration({
                       : "Mínimo de 10 caracteres."}
                   </small>
                 </label>
-                <label>
-                  Perfil de acesso
-                  <select
-                    aria-label="Perfil de acesso"
-                    value={role}
-                    onChange={(event) =>
-                      setRole(event.target.value as UserRole)
-                    }
-                  >
-                    <option value="technician">Técnico</option>
-                    <option value="admin">Administrador</option>
-                    <option value="technician_admin">Técnico + ADM</option>
-                  </select>
-                </label>
+
               </div>
               {error && (
                 <p className="br-user-message br-user-error" role="alert">
@@ -404,11 +400,7 @@ export function UserRegistration({
                   Cancelar
                 </button>
                 <button className="primary" type="submit" disabled={busy}>
-                  {busy
-                    ? "Salvando…"
-                    : editing
-                      ? "Salvar alterações"
-                      : "Criar usuário"}
+                  {busy ? "Salvando…" : "Salvar usuário"}
                 </button>
               </div>
             </form>

@@ -94,6 +94,7 @@ function InspectionQuestionDialog({
   completed,
   hasPrevious,
   hasNext,
+  pendingOnly,
   documentImages,
   onItemChange,
   onDocumentImagesChange,
@@ -108,6 +109,7 @@ function InspectionQuestionDialog({
   completed: number;
   hasPrevious: boolean;
   hasNext: boolean;
+  pendingOnly: boolean;
   documentImages: Record<string, Media[]>;
   onItemChange: (sectionId: string, itemId: string, patch: any) => void;
   onDocumentImagesChange: (slot: string, images: Media[]) => void;
@@ -240,9 +242,11 @@ function InspectionQuestionDialog({
           <button type="button" className="primary" onClick={onNext}>
             {!hasNext
               ? "Concluir e voltar à lista"
-              : item.situation
-                ? "Próximo pendente →"
-                : "Pular por enquanto →"}
+              : !pendingOnly
+                ? "Próximo item →"
+                : item.situation
+                  ? "Próximo pendente →"
+                  : "Pular por enquanto →"}
           </button>
         </footer>
       </section>
@@ -362,8 +366,10 @@ export function InspectionEditor({
     const first = filterInspectionSections(p.sections, search, pendingOnly)[0];
     setActive(first ? ["B", first.section.id, first.items[0].id] : ["B"]);
   }
+  const eligible = ({ item }: { item: Parameters<typeof itemProgress>[0] }) =>
+    !pending || itemProgress(item).state !== "complete";
   function startGuided() {
-    const target = firstPending || guidedTargets[0];
+    const target = guidedTargets.find(eligible);
     setChecklistMode("guided");
     setGuidedItemId(target?.item.id || null);
   }
@@ -372,14 +378,12 @@ export function InspectionEditor({
       direction === 1
         ? guidedTargets
             .slice(guidedIndex + 1)
-            .find(({ item }: any) => itemProgress(item).state !== "complete") ||
-          guidedTargets
-            .slice(0, guidedIndex)
-            .find(({ item }: any) => itemProgress(item).state !== "complete")
+            .find(eligible) ||
+          (pending ? guidedTargets.slice(0, guidedIndex).find(eligible) : undefined)
         : guidedTargets
             .slice(0, guidedIndex)
             .reverse()
-            .find(({ item }: any) => itemProgress(item).state !== "complete");
+            .find(eligible);
     if (target) setGuidedItemId(target.item.id);
     else if (direction === 1) {
       setGuidedItemId(null);
@@ -696,12 +700,10 @@ export function InspectionEditor({
             completed={completed}
             hasPrevious={guidedTargets
               .slice(0, guidedIndex)
-              .some(({ item }: any) => itemProgress(item).state !== "complete")}
-            hasNext={guidedTargets.some(
-              ({ item }: any) =>
-                item.id !== guidedItemId &&
-                itemProgress(item).state !== "complete",
-            )}
+              .some(eligible)}
+            hasNext={guidedTargets.slice(guidedIndex + 1).some(eligible) ||
+              (pending && guidedTargets.slice(0, guidedIndex).some(eligible))}
+            pendingOnly={pending}
             documentImages={p.documentImages}
             onItemChange={item}
             onDocumentImagesChange={updateDocumentImages}

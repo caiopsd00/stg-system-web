@@ -15,6 +15,7 @@ export function createRecordOutbox(options: {
   scope: () => string | null;
   id: () => string;
   submit: (entry: Entry, mutationId: string, saveIntent?: SaveIntent) => Promise<Entry>;
+  overwrite?: boolean;
   onSent?: (item: Entry) => void;
   onConflict?: () => void;
   lock?: <T>(key: string, run: () => Promise<T>) => Promise<T>;
@@ -37,7 +38,11 @@ export function createRecordOutbox(options: {
   async function deliver(scope: string, key: string): Promise<Delivery> {
     let confirmed: Entry | undefined;
     while (options.scope() === scope) {
-      const job = read(key);
+      let job = read(key);
+      if (options.overwrite && asConflict(job)) {
+        job = { desired: job!.desired };
+        write(key, job);
+      }
       if (!job) return { item: confirmed };
       if (job.blocked) {
         const conflict = asConflict(job);
@@ -94,7 +99,7 @@ export function createRecordOutbox(options: {
     if (!scope) throw Error("Entre novamente para salvar a versão.");
     const key = prefix(scope) + entry.kind + ":" + entry.id;
     const current = read(key);
-    if (asConflict(current)?.token !== reviewedToken)
+    if (!options.overwrite && asConflict(current)?.token !== reviewedToken)
       throw Error("A cópia em conflito mudou ou ainda não foi revisada. Abra as opções de revisão.");
     write(key, {
       desired: { entry, mutationId: options.id(), saveIntent },
@@ -119,7 +124,7 @@ export function createRecordOutbox(options: {
       const scope = options.scope();
       return scope ? keys(scope).flatMap((key) => {
         const job = read(key);
-        return job && !asConflict(job) ? [job.desired.entry] : [];
+        return job && (options.overwrite || !asConflict(job)) ? [job.desired.entry] : [];
       }) : [];
     },
     conflicts(): SaveConflict[] {

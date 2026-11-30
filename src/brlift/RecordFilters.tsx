@@ -25,7 +25,7 @@ export function RecordFilters({ value, onChange, clients, technicians, showTechn
 
   return <section className="br-section br-record-filters" aria-label="Busca e filtros">
     <div className="br-record-filter-bar">
-      <Field label={showTechnician ? "Buscar número, cliente ou técnico" : "Buscar número ou cliente"} value={value.q} onChange={(q) => update({ q })} />
+      <Field label="Buscar nos registros" value={value.q} onChange={(q) => update({ q })} />
       <button type="button" className="br-record-filter-toggle" aria-controls={id}
         aria-label={count ? `Filtros (${count} ${count === 1 ? "ativo" : "ativos"})` : "Filtros"}
         aria-expanded={expanded} data-active={count > 0} onClick={() => setExpanded((open) => !open)}>
