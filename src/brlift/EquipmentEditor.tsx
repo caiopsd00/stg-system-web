@@ -2,12 +2,14 @@ import { useRef } from "react";
 import {
   equipmentFields,
   permanentEquipment,
+  previousEquipmentReport,
   type Catalog,
   type Entry,
 } from "../contracts/domain";
 import { CatalogField } from "./CatalogField";
 import { Field, Section } from "./Fields";
 import { useFieldError } from "./FormErrors";
+import { LastEquipmentReport } from "./LastEquipmentReport";
 
 export function ApplicableField({
   label,
@@ -55,11 +57,13 @@ export function EquipmentEditor({
   entry,
   onChange,
   items,
+  clientName,
   reload,
 }: {
   entry: Entry;
   onChange: (entry: Entry) => void;
   items: Catalog[];
+  clientName?: string;
   reload: () => Promise<void>;
 }) {
   const equipmentError = useFieldError("equipmentId");
@@ -86,6 +90,8 @@ export function EquipmentEditor({
     return "";
   }
   const error = readingError(data);
+  const selected = items.find((item) => item.id === entry.equipmentId);
+  const lastReport = previousEquipmentReport(selected, entry.id);
   return (
     <Section title="B. Equipamento">
       <CatalogField
@@ -111,6 +117,14 @@ export function EquipmentEditor({
           });
         }}
       />
+      {selected?.lastReports && (
+        <LastEquipmentReport
+          key={selected.id + ":" + lastReport?.id}
+          report={lastReport}
+          clientName={clientName}
+          reload={reload}
+        />
+      )}
       {!entry.clientId && (
         <p className="muted">
           Selecione o cliente para consultar ou cadastrar seus equipamentos.

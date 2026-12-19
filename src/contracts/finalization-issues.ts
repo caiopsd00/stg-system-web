@@ -13,8 +13,8 @@ import {
   type DayPeriod,
   type Entry,
   type Report,
-} from "../contracts/domain.ts";
-import { dateISO, dateParts } from "./date-utils.ts";
+} from "./domain.ts";
+import { dateISO, dateParts } from "./date-parts.ts";
 
 export type FormIssue = { key: string; path: string[]; message: string };
 type Add = (key: string, path: string[], message: string) => void;
@@ -185,8 +185,12 @@ export function finalizationIssues(entry: Entry): FormIssue[] {
       add("document.011", ["C"], "Selecione Aprovada ou Rejeitada.");
     if (!p.technicianSignature?.uri)
       add("technicianSignature", ["C"], "Assinatura do técnico obrigatória.");
+    else if (p.technicianSignature.signerName?.trim() === "")
+      add("technicianSignature", ["C"], "Informe o nome de quem assinou como técnico.");
     if (!(p.clientSignature?.uri || p.signature?.uri))
       add("clientSignature", ["C"], "Assinatura do cliente obrigatória.");
+    else if (p.clientSignature?.signerName?.trim() === "")
+      add("clientSignature", ["C"], "Informe o nome de quem assinou pelo cliente.");
     return issues;
   }
 
@@ -274,7 +278,11 @@ export function finalizationIssues(entry: Entry): FormIssue[] {
     add("released", ["F"], "Informe se o equipamento foi liberado.");
   if (!p.technicianSignature?.uri)
     add("technicianSignature", ["F"], "Assinatura do técnico obrigatória.");
+  else if (p.technicianSignature.signerName?.trim() === "")
+    add("technicianSignature", ["F"], "Informe o nome de quem assinou pela equipe.");
   if (!p.clientSignature?.uri)
     add("clientSignature", ["F"], "Assinatura do cliente obrigatória.");
+  else if (p.clientSignature.signerName?.trim() === "")
+    add("clientSignature", ["F"], "Informe o nome de quem assinou pelo cliente.");
   return issues;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { downloadFile } from "./download-file";
 
-function PdfActionIcon({ share = false }: { share?: boolean }) {
+export function PdfActionIcon({ share = false }: { share?: boolean }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     {share ? <>
       <circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="5" r="2.5" /><circle cx="18" cy="19" r="2.5" />
@@ -26,15 +27,7 @@ export function PdfActionsDialog({ file, onClose }: { file: File; onClose: () =>
   }, []);
 
   function download() {
-    const url = URL.createObjectURL(file);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = file.name;
-    link.hidden = true;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadFile(file);
     onClose();
   }
 

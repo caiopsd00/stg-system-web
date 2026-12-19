@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { localDate } from "../contracts/domain";
-import { dateParts, dateISO, type DateParts } from "./date-utils";
+import { dateParts, dateISO, type DateParts } from "../contracts/date-parts";
 
 export function DateField({
   label,

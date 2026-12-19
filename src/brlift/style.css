@@ -714,6 +714,14 @@ th {
 td strong {
   color: #cae211;
 }
+.br-load-more {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
 .br-empty {
   padding: 30px;
   text-align: center;
@@ -1648,6 +1656,83 @@ input[readonly] {
 .br-catalog-field {
   position: relative;
   min-width: 0;
+}
+.br-last-report {
+  margin: 12px 0 20px;
+  border: 1px solid #41434a;
+  border-left: 3px solid #cae211;
+  border-radius: 7px;
+  background: #15171b;
+  overflow-wrap: anywhere;
+}
+.br-last-report :is(h3, h4, p) {
+  margin: 0;
+}
+.br-last-report h3,
+.br-last-report h4 {
+  color: #c6bda9;
+  font-size: 13px;
+  font-weight: 650;
+}
+.br-last-report-header,
+.br-last-report-pendings {
+  padding: 16px 18px;
+}
+.br-last-report-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.br-last-report-header p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+.br-last-report-header span {
+  color: #b8b9bc;
+  font-size: 13px;
+}
+.br-last-report-header button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.br-last-report > .br-inline-error {
+  margin: 0;
+  padding: 0 18px 16px;
+}
+.br-last-report-pendings {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid #33363d;
+}
+.br-last-report-pendings ul {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding-left: 18px;
+}
+.br-last-report-pendings li::marker {
+  color: #cae211;
+}
+.br-last-report-pendings li p {
+  line-height: 1.5;
+  white-space: pre-line;
+}
+.br-last-report-pendings li small {
+  color: #b8b9bc;
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .br-last-report-header button {
+    width: 100%;
+  }
 }
 .br-catalog-input {
   position: relative;

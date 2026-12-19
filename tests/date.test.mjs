@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dateISO, dateParts } from "../src/brlift/date-utils.ts";
+import { dateISO, dateParts } from "../src/contracts/date-parts.ts";
 test("data aceita ISO e formato brasileiro sem conversão de fuso", () => {
   assert.deepEqual(dateParts("2026-10-02"), ["02", "10", "2026"]);
   assert.equal(dateISO(dateParts("2/10/2026")), "2026-10-02");

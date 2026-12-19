@@ -7,7 +7,6 @@ let databaseId = "";
 let actorId = "";
 let authGeneration = 0;
 const savedListeners = new Set<(item: Entry) => void>();
-const conflictListeners = new Set<() => void>();
 export function databaseHeaders() {
   return { "X-BRLIFT-Database": databaseId, "X-BRLIFT-Contract": "4" };
 }
@@ -24,7 +23,7 @@ async function rawRequest<T = any>(
   });
   const value = await response.json().catch(() => ({}));
   if (!response.ok)
-    throw Object.assign(new Error(value.error || "Não foi possível conectar à API."), { status: response.status });
+    throw Object.assign(new Error(value.error || "Não foi possível conectar à API."), { status: response.status, code: value.code });
   return value;
 }
 
@@ -73,9 +72,7 @@ const outbox = createRecordOutbox({
   scope: () => databaseId && actorId ? `${databaseId}:${actorId}` : null,
   id: createId,
   submit: saveEntry,
-  overwrite: true,
   onSent: (item) => savedListeners.forEach((listener) => listener(item)),
-  onConflict: () => conflictListeners.forEach((listener) => listener()),
   lock: (key, run) => typeof navigator !== "undefined" && navigator.locks ? navigator.locks.request(key, run) : run(),
 });
 
@@ -87,15 +84,6 @@ export function kickSavedVersions() {
 }
 export const saveVersion = outbox.save;
 export const stageVersion = outbox.stage;
-export const discardConflict = outbox.discardConflict;
-export function savedConflicts() {
-  try { return outbox.conflicts(); }
-  catch { return []; }
-}
-export function onSaveConflict(listener: () => void) {
-  conflictListeners.add(listener);
-  return () => { conflictListeners.delete(listener); };
-}
 export function pendingVersions() {
   try { return outbox.pending(); }
   catch { return []; }
@@ -108,56 +96,66 @@ export function mediaUrl(uri: string) {
   return uri.startsWith("/api/") ? API.replace(/\/api$/, "") + uri : uri;
 }
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+// Same limits as the API, which is the one that resizes photos for storage.
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_UPLOAD_PIXELS = 64_500_000;
 const UPLOAD_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const unreadableImage = () =>
+  new Error("Este formato de imagem não pôde ser aberto no navegador.");
+
+// Reads only the dimensions, without decoding the whole photo.
+async function imagePixels(file: File): Promise<number> {
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image.naturalWidth * image.naturalHeight);
+      image.onerror = () => reject(unreadableImage());
+      image.src = url;
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 async function prepareUploadFile(file: File): Promise<File> {
-  if (file.size <= MAX_IMAGE_BYTES && UPLOAD_IMAGE_TYPES.has(file.type))
+  if (
+    file.size <= MAX_UPLOAD_BYTES &&
+    UPLOAD_IMAGE_TYPES.has(file.type) &&
+    (await imagePixels(file)) <= MAX_UPLOAD_PIXELS
+  )
     return file;
 
-  let bitmap: ImageBitmap;
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw unreadableImage();
+  });
   try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    throw new Error("Este formato de imagem não pôde ser aberto no navegador.");
-  }
-  try {
-    for (const [maxSide, quality] of [
-      [3200, 0.82],
-      [2200, 0.7],
-    ]) {
-      const scale = Math.min(
-        1,
-        maxSide / Math.max(bitmap.width, bitmap.height),
-      );
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Não foi possível preparar a foto.");
-      context.fillStyle = "#ffffff";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob(
-          (result) =>
-            result
-              ? resolve(result)
-              : reject(new Error("Não foi possível preparar a foto.")),
-          "image/jpeg",
-          quality,
-        ),
-      );
-      if (blob.size <= MAX_IMAGE_BYTES)
-        return new File(
-          [blob],
-          (file.name || "foto").replace(/\.[^.]+$/, "") + ".jpg",
-          {
-            type: "image/jpeg",
-          },
-        );
-    }
-    throw new Error("A foto ainda excede 10 MB após a otimização.");
+    // The size the API stores, in high quality because it compresses again.
+    const scale = Math.min(1, 3200 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Não foi possível preparar a foto.");
+    context.imageSmoothingQuality = "high";
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (result) =>
+          result
+            ? resolve(result)
+            : reject(new Error("Não foi possível preparar a foto.")),
+        "image/jpeg",
+        0.95,
+      ),
+    );
+    return new File(
+      [blob],
+      (file.name || "foto").replace(/\.[^.]+$/, "") + ".jpg",
+      { type: "image/jpeg" },
+    );
   } finally {
     bitmap.close();
   }
@@ -180,7 +178,9 @@ export async function uploadData(
 ): Promise<Media> {
   return (await request("/media", { dataUrl, name, signature })).media;
 }
-export async function preparePdf(entry: Entry): Promise<File> {
+export async function preparePdf(
+  entry: Pick<Entry, "id" | "kind" | "number" | "clientName"> & { payload?: Entry["payload"] },
+): Promise<File> {
   const res = await fetch(
     API + "/" + entry.kind + "/" + entry.id + "/document/pdf",
     { credentials: "include", headers: databaseHeaders() },
@@ -191,7 +191,7 @@ export async function preparePdf(entry: Entry): Promise<File> {
   }
   kickSavedVersions();
   const name = documentFilename(
-    entry.clientName || entry.payload.clientSnapshot?.name, entry.number, "pdf",
+    entry.clientName || entry.payload?.clientSnapshot?.name, entry.number, "pdf",
   );
   return new File([await res.blob()], name, { type: "application/pdf" });
 }

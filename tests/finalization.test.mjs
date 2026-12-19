@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { finalizationIssues } from "../src/brlift/form-validation.ts";
+import { finalizationIssues } from "../src/contracts/finalization-issues.ts";
 import { newReport, newDay } from "../src/contracts/domain.ts";
 
 const base = (kind, payload) => ({

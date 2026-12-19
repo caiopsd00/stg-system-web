@@ -129,16 +129,19 @@ fica disponível. Totais, resumo e PDF incluem todos os períodos.
   guardavam o identificador combinado continuam mostrando esse valor histórico.
   O PDF inclui cliente/CNPJ, totais e fotos complementares, sem CPFs.
 
-O banco é relacional por entidade (contrato 4). Registros gravados no formulário
-novo devem ser editados pelo web atualizado enquanto o mobile não for adaptado.
+O banco é relacional por entidade (contrato 4). Web e mobile usam o mesmo formulário.
 Após reset, recarregue a página e entre com o admin recriado;
 o login anterior não existe mais. Inicialização/reset pertencem ao backend.
 Este frontend não executa SQL nem recebe credenciais PostgreSQL.
 No formulário aberto, **Salvar versão** guarda o conteúdo mesmo sem conexão,
-sem alterar o status. **Finalizar** e **Gerar PDF** validam antes de salvar.
+sem alterar o status. **Finalizar** valida antes de salvar. **Gerar PDF** salva
+e pede o documento sem exigir o formulário completo; rascunho sai identificado.
 Versões pendentes ficam no navegador, separadas por banco e conta, e são
-reenviadas automaticamente ao voltar a conexão ou ao usar a API. Uma versão
-mais recente do servidor não é sobrescrita em caso de conflito.
+reenviadas automaticamente ao voltar a conexão ou ao usar a API. Prevalece a
+última gravação: se outra pessoa salvou o mesmo registro no intervalo, a versão
+dela é substituída, sem aviso.
+A lista carrega 50 registros por vez (**Mostrar mais**); busca, filtros e totais
+consideram todos no servidor. Sem conexão, valem só para os já carregados na sessão.
 Login, abertura de registros que ainda não estão carregados, fotos/assinaturas
 no web e geração do PDF continuam a precisar da API. O mobile mantém o fluxo
 offline para captura e preenchimento em campo.
@@ -154,6 +157,10 @@ nem impede colar identificadores alfanuméricos que já eram aceitos.
 
 O build não requer backend; uso real e PDFs requerem a API.
 E2E reproduzível: stg-inspector-api/scripts/e2e.mjs.
+
+O GitHub Actions roda build e testes a cada push na main e em pull requests.
+Os arquivos de src/contracts são cópias de stg-inspector-api/contracts: altere
+lá e rode `npm run contracts:sync` na API.
 
 ## Produção
 

@@ -19,7 +19,7 @@ import { CatalogField } from "./CatalogField";
 import { EquipmentEditor } from "./EquipmentEditor";
 import { ScheduleDays } from "./ScheduleDays";
 import { useRef, useState, type ReactNode } from "react";
-import type { FormIssue } from "./form-validation";
+import type { FormIssue } from "../contracts/finalization-issues";
 import { InlineError } from "./FormErrors";
 import { AccordionRoot, Fold, openFold } from "./Accordion";
 import { createId } from "./id";
@@ -33,6 +33,7 @@ import {
 export function ReportEditor({
   entry,
   onChange,
+  clientName,
   equipment,
   parts,
   technicians,
@@ -43,6 +44,7 @@ export function ReportEditor({
 }: {
   entry: Entry;
   onChange: (entry: Entry) => void;
+  clientName?: string;
   equipment: Catalog[];
   parts: Catalog[];
   technicians: Catalog[];
@@ -141,6 +143,7 @@ export function ReportEditor({
         entry={entry}
         onChange={onChange}
         items={equipment}
+        clientName={clientName}
         reload={reloadCatalog}
       />
       <Section title="C. Descrição do serviço">

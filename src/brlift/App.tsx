@@ -1,35 +1,29 @@
 import { useEffect, useRef, useState } from "react";
 import type { Catalog, CatalogKind, Entry, Kind } from "../contracts/domain";
 import {
-  newReport,
-  reportTeam,
   catalogKinds,
   canAdminister,
   isTechnician,
-  singleService,
-  type Report,
   validateReport,
   validateReportTeam,
 } from "../contracts/domain";
-import {
-  createTemplateSections,
-  documentFields,
-  normalizeInspectionResult,
-} from "../contracts/inspection-template";
 import { catalogs, preparePdf, kickSavedVersions, onVersionSaved, pendingVersions, request, saveVersion, stageVersion } from "./api";
 import { ConfirmationDialog, confirmAction } from "./ConfirmationDialog";
 import { PdfActionsDialog } from "./PdfActionsDialog";
 import { IdentificationFields } from "./IdentificationFields";
-import { matchesRecordSearch, recordSearchText, recordUpdatedDay } from "../contracts/record-search";
 import { Field } from "./Fields";
-import { RecordFilters, emptyFilters } from "./RecordFilters";
+import { emptyFilters } from "./RecordFilters";
+import { RecordListView } from "./RecordListView";
+import { useRecordList } from "./useRecordList";
+import { editableRecord, newRecord } from "./record-drafts";
+import { LoginScreen } from "./LoginScreen";
 import { ReportEditor } from "./ReportEditor";
 import { ReportTeamEditor } from "./ReportTeamEditor";
 import { InspectionEditor } from "./InspectionEditor";
 import { UserRegistration } from "./UserRegistration";
 import { ProfileEditor } from "./ProfileEditor";
 import { usePendingMedia } from "./media-activity";
-import { finalizationIssues } from "./form-validation";
+import { finalizationIssues } from "../contracts/finalization-issues";
 import { FormErrors } from "./FormErrors";
 import { openFold } from "./Accordion";
 import { createId } from "./id";
@@ -49,8 +43,7 @@ export default function App() {
   const pendingMedia = usePendingMedia();
   const [user, setUser] = useState<any>(null),
     [boot, setBoot] = useState(true),
-    [email, setEmail] = useState(""),
-    [password, setPassword] = useState("");
+    [email, setEmail] = useState("");
   const [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false);
@@ -58,7 +51,6 @@ export default function App() {
     null,
   );
   const [kind, setKind] = useState<Kind>("reports"),
-    [entries, setEntries] = useState<Entry[]>([]),
     [entry, setEntry] = useState<Entry | null>(null);
   const [catalog, setCatalog] = useState(emptyCatalog);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
@@ -67,8 +59,14 @@ export default function App() {
   const [finalizeAttempted, setFinalizeAttempted] = useState(false);
   const formIssues =
     entry && finalizeAttempted ? finalizationIssues(entry) : [];
-  const listRequestVersion = useRef(0);
-  const listCache = useRef<Partial<Record<Kind, Entry[]>>>({});
+  const {
+    list,
+    loadingMore,
+    reload,
+    showMore,
+    replace: replaceInList,
+    clear: clearList,
+  } = useRecordList(kind, filters, user, setError);
   const catalogRequestVersion = useRef(0);
   useEffect(() => {
     request("/auth/me")
@@ -80,7 +78,6 @@ export default function App() {
     setEntry((current) => current?.id === saved.id && current.version < saved.version
       ? { ...current, version: saved.version }
       : current);
-    setEntries((items) => items.map((item) => item.id === saved.id ? saved : item));
   }), []);
   useEffect(() => {
     window.addEventListener("online", kickSavedVersions);
@@ -98,36 +95,9 @@ export default function App() {
         Object.fromEntries(catalogsByKind) as Record<CatalogKind, Catalog[]>,
       );
   }
-  async function reload() {
-    const version = ++listRequestVersion.current;
-    let items = listCache.current[kind];
-    try {
-      items = (await request<{ items: Entry[] }>("/" + kind)).items;
-      if (version !== listRequestVersion.current) return;
-      listCache.current[kind] = items;
-    } catch (cause) {
-      if ((!items && !pendingVersions().length) || (!(cause instanceof TypeError) && typeof navigator !== "undefined" && navigator.onLine)) throw cause;
-    }
-    if (version !== listRequestVersion.current) return;
-    const local = pendingVersions().filter((item) => item.kind === kind);
-    const byId = new Map((items || []).map((item) => [item.id, item]));
-    for (const item of local) byId.set(item.id, item);
-    setEntries([...byId.values()].filter((item) => {
-      const day = recordUpdatedDay(item.updatedAt);
-      return (!filters.from || day >= filters.from) && (!filters.to || day <= filters.to) &&
-        (!filters.clientId || item.clientId === filters.clientId) &&
-        (!filters.technicianId || !canAdminister(user?.role) || (item.kind === "reports"
-          ? reportTeam(item).some((person) => person.technicianId === filters.technicianId)
-          : item.technicianId === filters.technicianId)) &&
-        (!filters.status || item.status === filters.status) &&
-        matchesRecordSearch(recordSearchText([item.number, item.clientName, item.technicianName, item.payload]), filters.q);
-    }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-  }
   function clearSessionData() {
-    listRequestVersion.current++;
-    listCache.current = {};
+    clearList();
     catalogRequestVersion.current++;
-    setEntries([]);
     setCatalog(emptyCatalog());
     setFilters(emptyFilters());
     setEntry(null);
@@ -141,9 +111,11 @@ export default function App() {
   useEffect(() => {
     if (user) void reloadCatalog().catch((e) => setError(e.message));
   }, [user]);
+  // A tab left open for hours must not offer an outdated last report.
+  const openReportId = entry?.kind === "reports" ? entry.id : undefined;
   useEffect(() => {
-    if (user) void reload().catch((e) => setError(e.message));
-  }, [user, kind, filters]);
+    if (openReportId) void reloadCatalog().catch(() => undefined);
+  }, [openReportId]);
   useEffect(() => {
     const before = (e: BeforeUnloadEvent) => {
       if (dirty) {
@@ -164,39 +136,7 @@ export default function App() {
     const ownTechnician = isTechnician(user?.role)
       ? catalog.technicians.find((item) => item.data.userId === user.id)
       : null;
-    setEntry({
-      id,
-      kind,
-      number: "",
-      clientId: null,
-      technicianId: ownTechnician?.id || null,
-      equipmentId: null,
-      vehicleId: null,
-      date: "",
-      status: "draft",
-      version: 0,
-      createdAt: "",
-      updatedAt: "",
-      payload:
-        kind === "reports"
-          ? { ...newReport(), formRevision: 2 }
-          : {
-              formRevision: 2,
-              days: [],
-              id,
-              name: "Inspeção BR LIFT",
-              documentFields: Object.fromEntries(
-                documentFields.map((f) => [
-                  f.key,
-                  ["009", "164"].includes(f.key)
-                    ? ownTechnician?.name || ""
-                    : f.defaultValue || "",
-                ]),
-              ),
-              documentImages: {},
-              sections: createTemplateSections(),
-            },
-    });
+    setEntry(newRecord(kind, id, ownTechnician));
     setDirty(false);
     setFinalizeAttempted(false);
     setError("");
@@ -207,23 +147,7 @@ export default function App() {
       .finally(() => setBusy(false));
   }
   function editRecord(record: Entry) {
-    const next = structuredClone(record);
-    next.payload.formRevision = 2;
-    let merged = false;
-    if (next.kind === "reports") {
-      const report = next.payload as Report;
-      merged = report.reasons.some((reason) => reason.services.length > 1);
-      report.reasons = report.reasons.map((reason) => ({
-        ...reason,
-        services: [singleService(reason)],
-      }));
-    } else {
-      next.payload.days ??= [];
-      const result = normalizeInspectionResult(next.payload.documentFields?.["011"] || "");
-      if (result) next.payload.documentFields["011"] = result;
-      if (next.payload.clientSignature === undefined)
-        next.payload.clientSignature = next.payload.signature;
-    }
+    const { entry: next, merged } = editableRecord(record);
     setEntry(next);
     setDirty(false);
     setFinalizeAttempted(false);
@@ -247,7 +171,7 @@ export default function App() {
       try {
         const next = { ...entry, updatedAt: new Date().toISOString() };
         const delivery = stageVersion(next);
-        setEntries((items) => [next, ...items.filter((item) => item.id !== next.id)]);
+        replaceInList(next.id, next);
         void delivery.catch(() => undefined);
       } catch (error) {
         setError((error as Error).message);
@@ -333,7 +257,7 @@ export default function App() {
       setEntry(visible ? current : null);
       setDirty(false);
       setFinalizeAttempted(false);
-      setEntries((items) => visible ? [current, ...items.filter((item) => item.id !== current.id)] : items.filter((item) => item.id !== current.id));
+      replaceInList(current.id, visible ? current : undefined);
       if (!visible) {
         setNotice("Salvo para a equipe selecionada.");
       } else if (action === "pdf" && !saved) {
@@ -379,72 +303,14 @@ export default function App() {
     );
   if (!user)
     return (
-      <main className="br-login">
-        <section
-          className="br-login-intro"
-          aria-label="BR LIFT — Serviços técnicos"
-        >
-          <Brand large />
-          <div>
-            <span className="br-brand-eyebrow">SERVIÇOS TÉCNICOS</span>
-            <h2>
-              Precisão em campo.
-              <br />
-              Controle na gestão.
-            </h2>
-            <p>
-              Guindastes &amp; movimentação.
-              <br />A sua operação, conectada de ponta a ponta.
-            </p>
-          </div>
-          <div className="br-brand-disciplines">
-            <span>Atendimento técnico</span>
-            <span>Inspeções</span>
-            <span>Gestão</span>
-          </div>
-        </section>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBusy(true);
-            setError("");
-            try {
-              const r = await request("/auth/login", { email, password });
-              setPassword("");
-              clearSessionData();
-              setUser(r.user);
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <span className="br-brand-eyebrow">PLATAFORMA BR LIFT</span>
-          <h1>Acesse sua operação</h1>
-          <p>Entre com os dados da sua conta.</p>
-          <Field
-            label="E-mail"
-            type="email"
-            value={email}
-            onChange={setEmail}
-          />
-          <Field
-            label="Senha"
-            type="password"
-            value={password}
-            onChange={setPassword}
-          />
-          {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={busy}>
-            Entrar
-          </button>
-          <p className="br-login-note">Acesso exclusivo à equipe autorizada.</p>
-        </form>
-        <footer className="br-login-footer">
-          BR LIFT <span>Serviços técnicos · Guindastes &amp; movimentação</span>
-        </footer>
-      </main>
+      <LoginScreen
+        email={email}
+        setEmail={setEmail}
+        onLogin={(loggedIn) => {
+          clearSessionData();
+          setUser(loggedIn);
+        }}
+      />
     );
   return (
     <UserContext.Provider value={user}>
@@ -614,6 +480,7 @@ export default function App() {
                       entry={entry}
                       onChange={update}
                       equipment={catalog.equipment}
+                      clientName={catalog.clients.find((item) => item.id === entry.clientId)?.name}
                       parts={catalog.parts}
                       reloadCatalog={reloadCatalog}
                       validationIssues={formIssues}
@@ -652,103 +519,21 @@ export default function App() {
               </FormErrors>
             </>
           ) : (
-            <>
-              <div className="br-title">
-                <div>
-                  <p className="muted">
-                    {canAdminister(user.role)
-                      ? "PAINEL DE GESTÃO"
-                      : "MEUS REGISTROS"}
-                  </p>
-                  <h1>
-                    {kind === "reports"
-                      ? "Relatório técnico"
-                      : canAdminister(user.role)
-                        ? "Inspeções"
-                        : "Minhas inspeções"}
-                  </h1>
-                </div>
-                <button className="primary" onClick={create} disabled={busy}>
-                  + {kind === "reports" ? "Novo atendimento" : "Nova inspeção"}
-                </button>
-              </div>
-              <div className="br-metrics">
-                <div>
-                  <strong>{entries.length}</strong> registros encontrados
-                </div>
-                <div>
-                  <strong>
-                    {entries.filter((e) => e.status === "draft").length}
-                  </strong>{" "}
-                  em preenchimento
-                </div>
-                <div>
-                  <strong>
-                    {entries.filter((e) => e.status === "finalized").length}
-                  </strong>{" "}
-                  finalizados
-                </div>
-              </div>
-              <RecordFilters key={kind} value={filters} onChange={setFilters}
-                clients={catalog.clients} technicians={catalog.technicians}
-                showTechnician={canAdminister(user.role)} />
-              <div className="br-table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>O.S. OMIE</th>
-                      <th>Cliente</th>
-                      <th>Técnico</th>
-                      <th>Status / progresso</th>
-                      <th>Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {entries.map((e) => {
-                      const items =
-                        e.payload.sections?.flatMap((s: any) => s.items) || [];
-                      return (
-                        <tr key={e.id}>
-                          <td>
-                            <strong>{e.number}</strong>
-                            {e.updatedAt && <small>{new Date(e.updatedAt).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</small>}
-                          </td>
-                          <td>{e.clientName || "Não informado"}</td>
-                          <td>{e.technicianName || "Não informado"}</td>
-                          <td>
-                            {e.status === "finalized"
-                              ? "Finalizado"
-                              : "Em preenchimento"}
-                            {items.length > 0 && (
-                              <small>
-                                {items.filter((i: any) => i.situation).length}/
-                                {items.length} itens
-                              </small>
-                            )}
-                          </td>
-                          <td>
-                            <div className="br-actions">
-                              <button onClick={() => editRecord(e)}>
-                                Editar
-                              </button>
-                              <button disabled={busy} onClick={() => pdf(e)}>
-                                Gerar PDF
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                {!entries.length && (
-                  <p className="br-empty">
-                    Nenhum registro encontrado. Crie o primeiro ou ajuste os
-                    filtros.
-                  </p>
-                )}
-              </div>
-            </>
+            <RecordListView
+              user={user}
+              kind={kind}
+              list={list}
+              loadingMore={loadingMore}
+              filters={filters}
+              clients={catalog.clients}
+              technicians={catalog.technicians}
+              busy={busy}
+              onFiltersChange={setFilters}
+              onCreate={create}
+              onEdit={editRecord}
+              onPdf={pdf}
+              onShowMore={() => void showMore()}
+            />
           )}
         </main>
       </div>

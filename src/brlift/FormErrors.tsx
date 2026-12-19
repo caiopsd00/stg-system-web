@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { FormIssue } from "./form-validation";
+import type { FormIssue } from "../contracts/finalization-issues";
 
 const Context = createContext<FormIssue[]>([]);
 export function FormErrors({
